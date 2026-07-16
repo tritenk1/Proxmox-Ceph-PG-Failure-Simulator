@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mô phỏng Ceph PG và mất node</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#ffffff,#181818);
+  --fg:light-dark(#1a1c1f,#f4f4f4);
+  --muted-fg:light-dark(rgb(26 28 31/.55),rgb(255 255 255/.55));
+  --card:color-mix(in srgb,var(--fg) 5%,transparent);
+  --border:light-dark(rgb(26 28 31/.12),rgb(255 255 255/.14));
+  --input-bg:light-dark(#ffffff,#363636);
+  --primary:light-dark(#339cff,#83c3ff);
+  --primary-fg:light-dark(#ffffff,#0d0d0d);
+  --ok:light-dark(#2f9e4f,#74d58b);
+  --warn:light-dark(#e78a2e,#f5b356);
+  --danger:light-dark(#d92d20,#ff6b5e);
+  --muted:color-mix(in srgb,var(--fg) 10%,transparent);
+  --radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:var(--bg);color:var(--fg);font-family:-apple-system,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.5}
+h1{font-size:20px;margin:0 0 12px}
+h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+h2 .step-no{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--primary);color:var(--primary-fg);font-size:13px}
+.wrap{max-width:1280px;margin:0 auto;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;min-width:0}
+.text-small{font-size:12px;line-height:1.4}
+.text-muted{color:var(--muted-fg)}
+.text-danger{color:var(--danger);font-weight:600}
+.num{font-variant-numeric:tabular-nums}
+
+/* ===== khối nhập thông tin ===== */
+.controls{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr));gap:10px;align-items:start}
+.field{display:grid;gap:4px;min-width:0}
+.field label{font-weight:500}
+.field .unit{color:var(--muted-fg);font-size:12px}
+input,select,button{font:inherit;color:inherit}
+.form-control,.form-select{width:100%;min-height:30px;padding:2px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--input-bg)}
+.form-select{cursor:pointer}
+.data-block{grid-column:1/-1;display:grid;gap:5px;border-top:1px dashed var(--border);padding-top:10px}
+.data-head,.scale{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.scale{color:var(--muted-fg)}
+.form-range{width:100%;height:26px;margin:0;accent-color:var(--primary)}
+.form-range.is-over{accent-color:var(--danger)}
+.scenarios{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:2px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--input-bg);cursor:pointer;white-space:nowrap}
+.btn:hover{background:color-mix(in srgb,var(--fg) 7%,var(--input-bg))}
+.btn.is-selected{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+.btn.is-rec{border-style:dashed}
+.scenarios .btn{flex:1 1 140px}
+
+/* ===== khối kết quả ===== */
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat-value{font-size:19px;font-weight:600;line-height:1.25}
+.state{border-left:5px solid var(--ok)}
+.state[data-tone="warn"]{border-left-color:var(--warn)}
+.state[data-tone="danger"]{border-left-color:var(--danger)}
+.state-line{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.state-title{font-weight:600}
+.badge{padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok);font-size:12px;font-weight:600;white-space:nowrap}
+.state[data-tone="warn"] .badge{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.state[data-tone="danger"] .badge{background:color-mix(in srgb,var(--danger) 15%,transparent);color:var(--danger)}
+.nodes{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.node{min-width:0;border-top:3px solid var(--primary);padding-top:7px}
+.node.is-down{border-top-color:var(--danger);opacity:.62}
+.node-head,.cap-label{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.node-title{font-weight:600}
+.node-pgs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;min-height:48px;padding:6px 0}
+.node-pg{text-align:center;padding:2px;font-size:12px;background:color-mix(in srgb,var(--primary) 15%,transparent);border-radius:4px}
+.is-down .node-pg{text-decoration:line-through;background:color-mix(in srgb,var(--danger) 13%,transparent)}
+.cap-label{color:var(--muted-fg)}
+.cap{height:12px;position:relative;overflow:hidden;background:var(--muted);border-radius:4px}
+.cap-cur{position:absolute;z-index:2;inset:0 auto 0 0;background:var(--primary);transition:width .2s}
+.cap-cur.is-over{background:var(--danger)}
+.cap-proj{position:absolute;z-index:1;inset-block:0;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--warn) 60%,transparent) 0 4px,color-mix(in srgb,var(--warn) 22%,transparent) 4px 8px)}
+.cap-proj.is-over{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--danger) 60%,transparent) 0 4px,color-mix(in srgb,var(--danger) 22%,transparent) 4px 8px)}
+.cap-safe{position:absolute;z-index:3;inset:0 auto 0 90%;border-left:2px solid var(--fg)}
+.node-note{min-height:30px;margin-top:4px;color:var(--muted-fg)}
+.pg-area{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(235px,.65fr);gap:12px;align-items:start}
+.pg-main{display:grid;gap:6px}
+.pg-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.legend{display:flex;flex-wrap:wrap;gap:10px;color:var(--muted-fg)}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.dot{width:11px;height:8px;border-radius:2px;background:color-mix(in srgb,var(--primary) 30%,transparent)}
+.dot.degraded{background:color-mix(in srgb,var(--warn) 42%,transparent)}
+.dot.blocked{background:color-mix(in srgb,var(--danger) 32%,transparent)}
+.pg-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:5px}
+.pg{min-width:0;padding:7px 3px;text-align:center;border:1px solid transparent;border-radius:6px;cursor:pointer;background:color-mix(in srgb,var(--primary) 18%,transparent)}
+.pg.is-degraded{background:color-mix(in srgb,var(--warn) 26%,transparent)}
+.pg.is-blocked{background:color-mix(in srgb,var(--danger) 22%,transparent)}
+.pg.is-selected{box-shadow:inset 0 0 0 2px var(--primary)}
+.breakdown{width:100%;border-collapse:collapse}
+.breakdown th,.breakdown td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--border)}
+.breakdown th{color:var(--muted-fg);font-weight:500;background:var(--muted)}
+.breakdown td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.selected-line,.foot{display:flex;justify-content:space-between;gap:8px;color:var(--muted-fg);flex-wrap:wrap}
+
+@media(max-width:1000px){.controls{grid-template-columns:repeat(3,1fr)}.nodes{grid-template-columns:repeat(3,1fr)}.pg-grid{grid-template-columns:repeat(5,1fr)}}
+@media(max-width:650px){.controls{grid-template-columns:repeat(2,1fr)}.metrics{grid-template-columns:1fr}.nodes{grid-template-columns:repeat(2,1fr)}.pg-area{grid-template-columns:1fr}}
+@media(max-width:390px){.controls,.nodes{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){.cap-cur{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+
+  <h1>Mô phỏng Ceph PG và mất node</h1>
+
+  <!-- ============ PHẦN 1: NHẬP THÔNG TIN ============ -->
+  <section class="card">
+    <h2><span class="step-no">1</span>Nhập thông tin cụm &amp; kịch bản</h2>
+    <div class="controls">
+      <div class="field"><label for="cpf-nodes">Số node</label><select class="form-select" id="cpf-nodes"><option>3</option><option>4</option><option selected>5</option></select></div>
+      <div class="field"><label for="cpf-disks">Disk / node</label><input class="form-control" id="cpf-disks" type="number" min="1" max="48" step="1" value="8"></div>
+      <div class="field"><label for="cpf-disk-tb">Dung lượng / disk <span class="unit">(TB khả dụng)</span></label><input class="form-control" id="cpf-disk-tb" type="number" min="0.1" max="100" step="0.1" value="1.8"></div>
+      <div class="field"><label for="cpf-size">Replica size</label><select class="form-select" id="cpf-size"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
+      <div class="field"><label for="cpf-min">min_size</label><select class="form-select" id="cpf-min"><option>1</option><option selected>2</option><option>3</option></select></div>
+      <div class="data-block">
+        <div class="data-head"><label for="cpf-data"><strong>Dữ liệu logic đang lưu</strong></label><span class="num"><strong id="cpf-data-value">12,00</strong> TB <span id="cpf-data-pct" class="text-muted text-small"></span></span></div>
+        <input class="form-range" id="cpf-data" type="range" min="0" max="24" step="0.01" value="12">
+        <div class="scale text-small"><span>0 TB</span><span id="cpf-data-safe">90%: …</span><span id="cpf-data-max">RAW/size: …</span></div>
+      </div>
+    </div>
+    <div class="scenarios" role="group" aria-label="Chọn kịch bản mất node">
+      <button class="btn is-selected" type="button" data-scenario="normal" aria-pressed="true">Bình thường</button>
+      <button class="btn" type="button" data-scenario="fail1" aria-pressed="false">1 · Mất Node 1</button>
+      <button class="btn is-rec" type="button" data-scenario="rec1" aria-pressed="false">1R · Recovery Node 1</button>
+      <button class="btn" type="button" data-scenario="fail2" aria-pressed="false">2 · Mất Node 2</button>
+      <button class="btn is-rec" type="button" data-scenario="rec2" aria-pressed="false">2R · Recovery Node 2</button>
+      <button class="btn" type="button" data-scenario="fail3" aria-pressed="false">3 · Mất Node 3</button>
+      <button class="btn" type="button" data-scenario="sim2" aria-pressed="false">Mất Node 1 + 2 cùng lúc</button>
+      <button class="btn" type="button" data-scenario="sim3" aria-pressed="false">Mất Node 1 + 2 + 3 cùng lúc</button>
+    </div>
+  </section>
+
+  <!-- ============ PHẦN 2: KẾT QUẢ TÍNH TOÁN ============ -->
+  <section class="card">
+    <h2><span class="step-no">2</span>Kết quả tính toán</h2>
+    <div style="display:grid;gap:10px">
+      <div class="metrics">
+        <div class="card"><div class="text-muted">RAW online</div><div class="stat-value" id="cpf-raw-online">—</div><div class="text-small text-muted" id="cpf-online-context">—</div></div>
+        <div class="card"><div class="text-muted">PG còn phục vụ I/O</div><div class="stat-value" id="cpf-pg-live">—</div><div class="text-small text-muted" id="cpf-pg-degraded">—</div></div>
+        <div class="card"><div class="text-muted">PG mất I/O</div><div class="stat-value" id="cpf-pg-blocked">—</div><div class="text-small text-muted" id="cpf-pg-lost">—</div></div>
+      </div>
+
+      <div class="card state" id="cpf-state" data-tone="good" aria-live="polite">
+        <div class="state-line">
+          <div><div class="state-title" id="cpf-state-title">—</div><div class="text-small" id="cpf-state-detail">—</div></div>
+          <span class="badge" id="cpf-state-badge">—</span>
+        </div>
+      </div>
+
+      <div class="nodes" id="cpf-nodes-view" aria-label="Các node và PG replica đang phân bố"></div>
+
+      <div class="pg-area">
+        <div class="pg-main">
+          <div class="pg-head text-small"><strong>20 PG mẫu</strong><span class="legend"><span><i class="dot"></i>Đủ size</span><span><i class="dot degraded"></i>Degraded</span><span><i class="dot blocked"></i>Mất I/O</span></span></div>
+          <div class="pg-grid" id="cpf-pg-grid"></div>
+          <div class="selected-line text-small"><span id="cpf-selected-pg">Chọn một PG để xem vị trí replica</span><span id="cpf-selected-detail">—</span></div>
+        </div>
+        <table class="breakdown" aria-label="Thống kê PG theo trạng thái"><thead><tr><th>Trạng thái PG</th><th>Số lượng</th></tr></thead><tbody>
+          <tr><td>Đủ size</td><td id="cpf-clean-count">—</td></tr>
+          <tr><td>Degraded nhưng còn I/O</td><td id="cpf-degraded-count">—</td></tr>
+          <tr><td>Mất I/O theo min_size</td><td id="cpf-blocked-count">—</td></tr>
+          <tr><td>Mất toàn bộ replica</td><td id="cpf-lost-count">—</td></tr>
+        </tbody></table>
+      </div>
+
+      <div class="foot text-small"><span>Mỗi PG mẫu đại diện một phần bằng nhau của dữ liệu logic.</span><span>Failure domain là node · vượt 90% RAW = vượt ngưỡng an toàn (đỏ) · đầy 100% = không thể backfill.</span></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(()=>{
+  const $=s=>document.querySelector(s);
+  const nodesEl=$("#cpf-nodes"),disksEl=$("#cpf-disks"),diskTbEl=$("#cpf-disk-tb"),sizeEl=$("#cpf-size"),minEl=$("#cpf-min"),dataEl=$("#cpf-data");
+  const pgCount=20,EPS=1e-9;
+  const fmt=(n,d=2)=>n.toLocaleString("vi-VN",{minimumFractionDigits:d,maximumFractionDigits:d});
+  const pad=n=>String(n).padStart(2,"0");
+  let scenario="normal",selectedPg=0;
+
+  /* Kịch bản:
+     prior  = các node đã mất TRƯỚC ĐÓ và đã recovery xong (dữ liệu đã dồn sang node còn lại)
+     lose   = node mất ở bước hiện tại
+     recovery=true = bước mô tả QUÁ TRÌNH RECOVERY sau khi mất node ở "lose" */
+  const SCENARIOS={
+    normal:{prior:[],lose:[],recovery:false,label:"Bình thường"},
+    fail1:{prior:[],lose:[1],recovery:false,label:"Mất Node 1"},
+    rec1:{prior:[],lose:[1],recovery:true,label:"Recovery sau khi mất Node 1"},
+    fail2:{prior:[1],lose:[2],recovery:false,label:"Sau recovery Node 1, mất tiếp Node 2"},
+    rec2:{prior:[1],lose:[2],recovery:true,label:"Recovery sau khi mất Node 2"},
+    fail3:{prior:[1,2],lose:[3],recovery:false,label:"Sau chuỗi mất Node 1, 2 → mất tiếp Node 3"},
+    sim2:{prior:[],lose:[1,2],recovery:false,label:"Mất đồng thời Node 1 + 2"},
+    sim3:{prior:[],lose:[1,2,3],recovery:false,label:"Mất đồng thời Node 1 + 2 + 3"},
+  };
+
+  const clampInt=(el,min,max)=>{const v=Math.min(max,Math.max(min,Math.round(Number(el.value)||min)));el.value=String(v);return v};
+  const clampNum=(el,min,max)=>{const v=Math.min(max,Math.max(min,Number(el.value)||min));el.value=String(v);return v};
+
+  function combinations(items,k){const out=[];(function walk(start,picked){if(picked.length===k){out.push(picked.slice());return}for(let i=start;i<=items.length-(k-picked.length);i++){picked.push(items[i]);walk(i+1,picked);picked.pop()}})(0,[]);return out}
+  function placement(available,size){const k=Math.min(size,available.length);const groups=combinations(available,k);return Array.from({length:pgCount},(_,pg)=>groups.length?groups[pg%groups.length]:[])}
+  function rebuildMin(size){const cur=Math.min(size,Math.max(1,Number(minEl.value)||Math.max(1,size-1)));minEl.innerHTML=Array.from({length:size},(_,i)=>`<option value="${i+1}"${i+1===cur?" selected":""}>${i+1}</option>`).join("")}
+
+  function render(){
+    /* ---- đọc input ---- */
+    const nodes=clampInt(nodesEl,3,5),disks=clampInt(disksEl,1,48),diskTb=clampNum(diskTbEl,.1,100),size=clampInt(sizeEl,2,5);
+    rebuildMin(size);const min=clampInt(minEl,1,size);
+    const nodeCap=disks*diskTb,totalRaw=nodes*nodeCap,logicalMax=totalRaw/size,logicalSafe=logicalMax*.9;
+    dataEl.max=logicalMax.toFixed(2);if(Number(dataEl.value)>logicalMax)dataEl.value=logicalMax.toFixed(2);
+    const data=Number(dataEl.value)||0;
+
+    /* ---- slider chuyển đỏ khi vượt 90% ---- */
+    const overSafeGlobal=data>logicalSafe+EPS;
+    dataEl.classList.toggle("is-over",overSafeGlobal);
+    const valWrap=$("#cpf-data-value");valWrap.textContent=fmt(data);valWrap.classList.toggle("text-danger",overSafeGlobal);
+    $("#cpf-data-pct").textContent=logicalMax>0?`(${fmt(data/logicalMax*100,0)}% RAW)`:"";
+    $("#cpf-data-pct").classList.toggle("text-danger",overSafeGlobal);
+    $("#cpf-data-safe").textContent=`90%: ${fmt(logicalSafe)} TB`;
+    $("#cpf-data-max").textContent=`RAW/size: ${fmt(logicalMax)} TB`;
+
+    /* ---- kịch bản ---- */
+    const info=SCENARIOS[scenario];
+    const allNodes=Array.from({length:nodes},(_,i)=>i+1);
+    const prior=info.prior.filter(n=>n<=nodes),lose=info.lose.filter(n=>n<=nodes);
+    /* Mô phỏng TUẦN TỰ từng lần mất node trước đó:
+       - nếu recovery khả thi (đủ node đặt size & đủ dung lượng) → dữ liệu được dồn lại trên các node còn sống
+       - nếu không → giữ nguyên placement đang có; bản sao trên node hỏng mất, bản sao trên node sống vẫn còn */
+    let avail=allNodes.slice(),base=placement(allNodes,size),priorIncomplete=false;
+    for(const p of prior){
+      avail=avail.filter(n=>n!==p);
+      if(avail.length>=size&&data*size<=avail.length*nodeCap+EPS)base=placement(avail,size);
+      else priorIncomplete=true;
+    }
+    const failed=[...new Set([...prior,...lose])];
+    const live=allNodes.filter(n=>!failed.includes(n)),liveSet=new Set(live);
+
+    const stateOf=pl=>pl.map((copies,pg)=>{const alive=copies.filter(n=>liveSet.has(n));return{pg,copies,alive,count:alive.length,clean:alive.length===size,io:alive.length>=min,lost:alive.length===0}});
+    const baseStates=stateOf(base);
+    const lost=baseStates.filter(p=>p.lost).length;
+
+    /* ---- điều kiện recovery / backfill ---- */
+    const onlineRaw=live.length*nodeCap,requiredRaw=data*size;
+    const canDomain=live.length>=size;                       // đủ failure domain
+    const canCapacity=requiredRaw<=onlineRaw+EPS;            // chưa đầy => còn backfill được
+    const overSafe=requiredRaw>onlineRaw*.9+EPS;             // sau recovery vượt 90%
+    const feasible=canDomain&&canCapacity&&lost===0;
+    const target=(failed.length&&feasible)?placement(live,size):null;
+
+    const isRec=info.recovery;
+    const recovered=isRec&&!!target;
+    const effective=recovered?target:base;
+    const pgStates=stateOf(effective);
+    const clean=pgStates.filter(p=>p.clean).length,ioLive=pgStates.filter(p=>p.io).length,blocked=pgCount-ioLive,degraded=pgStates.filter(p=>p.io&&!p.clean).length;
+    const missingReplicas=pgStates.reduce((s,p)=>s+Math.max(0,size-p.count),0);
+
+    /* ---- metrics ---- */
+    $("#cpf-raw-online").textContent=`${fmt(onlineRaw)} TB`;
+    $("#cpf-online-context").textContent=`${live.length}/${nodes} node · ${live.length*disks} disk`;
+    $("#cpf-pg-live").textContent=`${ioLive} / ${pgCount}`;
+    $("#cpf-pg-degraded").textContent=`${degraded} PG degraded`;
+    $("#cpf-pg-blocked").textContent=`${blocked} / ${pgCount}`;
+    $("#cpf-pg-lost").textContent=`${lost} PG mất toàn bộ replica`;
+
+    /* ---- state card ---- */
+    const priorNote=priorIncomplete?" Lưu ý: recovery của lần mất node trước đó KHÔNG hoàn tất (thiếu node/dung lượng), nên lần mất node này chồng lên trạng thái degraded sẵn có.":"";
+    let tone="good",title="Bình thường · toàn bộ PG đủ replica",detail=`Mỗi PG có đủ ${size}/${size} bản sao trên các node khác nhau.`,badge="CLEAN";
+    if(size>nodes){tone="danger";title=`Cấu hình không hợp lệ · size=${size} lớn hơn ${nodes} node`;detail=`Không thể đặt ${size} replica trên các node khác nhau khi cụm chỉ có ${nodes} node.`;badge="THIẾU FAILURE DOMAIN"}
+    else if(lost>0){tone="danger";title=`${info.label} · ${lost} PG mất toàn bộ replica`;detail=`Không còn bản sao sống cho ${lost}/${pgCount} PG mẫu; không thể recovery từ cụm hiện tại.${priorNote}`;badge="DATA LOST"}
+    else if(blocked>0&&!recovered){tone="danger";title=`${info.label} · ${blocked} PG không đạt min_size=${min}`;detail=`Các PG này còn ít hơn ${min} replica sống nên Ceph chặn I/O — dữ liệu CHƯA mất, vẫn còn bản sao trên node sống; ${degraded} PG khác chạy degraded.${priorNote}`;badge="I/O BLOCKED"}
+    else if(isRec){
+      if(!canDomain){tone="danger";title=`${info.label} · KHÔNG THỂ recovery đủ size=${size}`;detail=`Chỉ còn ${live.length} node online — thiếu failure domain. PG ở lại trạng thái degraded vĩnh viễn cho tới khi thêm node.`;badge="NO RECOVERY DOMAIN"}
+      else if(!canCapacity){tone="danger";title=`${info.label} · cụm ĐẦY, không thể backfill`;detail=`Cần ${fmt(requiredRaw)} TB RAW để đủ replica nhưng ${live.length} node còn lại chỉ có ${fmt(onlineRaw)} TB (thiếu ${fmt(requiredRaw-onlineRaw)} TB). Backfill dừng, PG ở lại degraded.`;badge="BACKFILL BLOCKED · FULL"}
+      else if(overSafe){tone="danger";title=`${info.label} · hoàn tất nhưng VƯỢT ngưỡng 90%`;detail=`Backfill xong: mỗi node còn lại chịu ${fmt(requiredRaw/live.length)} / ${fmt(nodeCap)} TB (${fmt(requiredRaw/onlineRaw*100,0)}% RAW). Vượt 90% — cụm rất dễ full nếu mất thêm node.`;badge="VƯỢT 90% RAW"}
+      else{tone="good";title=`${info.label} · hoàn tất, cụm trở lại CLEAN`;detail=`Ceph đã tái tạo ${pgCount*size-baseStates.reduce((s,p)=>s+p.count,0)} replica lên ${live.length} node còn lại; mỗi node chịu ${fmt(requiredRaw/live.length)} / ${fmt(nodeCap)} TB.`;badge="RECOVERED · CLEAN"}
+    }
+    else if(failed.length){
+      tone="warn";title=`${info.label} · ${ioLive}/${pgCount} PG còn I/O`;
+      detail=`${degraded} PG degraded, cần tái tạo ${missingReplicas} replica trên ${live.length} node còn lại.${priorNote}`;
+      badge="DEGRADED";
+      if(!canDomain){tone="danger";detail+=` Nhưng chỉ còn ${live.length} node — không đủ failure domain để recovery.`;badge="DEGRADED · NO DOMAIN"}
+      else if(!canCapacity){tone="danger";detail+=` Nhưng cụm đã đầy (cần ${fmt(requiredRaw)} / còn ${fmt(onlineRaw)} TB) — backfill sẽ bị chặn.`;badge="DEGRADED · FULL"}
+      else{detail+=` Bấm bước Recovery tương ứng để xem quá trình tái tạo.`}
+    }
+    else if(overSafeGlobal){tone="danger";title=`Bình thường nhưng dữ liệu vượt ngưỡng an toàn 90%`;detail=`Đang dùng ${fmt(data/logicalMax*100,0)}% dung lượng logic. Nếu mất node sẽ không còn chỗ backfill.`;badge="VƯỢT 90%"}
+    $("#cpf-state").dataset.tone=tone;$("#cpf-state-title").textContent=title;$("#cpf-state-detail").textContent=detail;$("#cpf-state-badge").textContent=badge;
+
+    /* ---- node view ---- */
+    const share=pgCount?data/pgCount:0;
+    const loadOf=pl=>{const m=Object.fromEntries(allNodes.map(n=>[n,0]));pl.forEach(copies=>copies.forEach(n=>{if(liveSet.has(n))m[n]+=share}));return m};
+    const curLoad=loadOf(effective);
+    const targetLoad=target?loadOf(target):null;
+    $("#cpf-nodes-view").innerHTML=allNodes.map(node=>{
+      const online=liveSet.has(node);
+      const chips=(online?effective:base).map((copies,pg)=>copies.includes(node)?pg:null).filter(pg=>pg!==null);
+      const cur=online?curLoad[node]:0;
+      const showProj=!recovered&&target&&online;                 // bước fail: sọc = phần sẽ nhận sau recovery
+      const tgt=showProj?targetLoad[node]:cur;
+      const curW=Math.min(100,cur/nodeCap*100),tgtW=Math.min(100,tgt/nodeCap*100),projW=Math.max(0,tgtW-curW);
+      const curOver=curW>90+EPS,projOver=tgtW>90+EPS;
+      let note;
+      if(!online)note=`Mất ${chips.length} replica PG`;
+      else if(recovered)note=`Sau recovery: giữ ${chips.length} replica PG`;
+      else if(showProj)note=`Sau recovery: ${fmt(tgt)} TB${projOver?" (vượt 90%)":""}`;
+      else if(failed.length)note="Không thể hoàn tất recovery";
+      else note=`Đang giữ ${chips.length} replica PG`;
+      return `<section class="node${online?"":" is-down"}">
+        <div class="node-head"><span class="node-title">NODE ${node}</span><span class="text-small ${online?"text-muted":"text-danger"}">${online?"ONLINE":"DOWN"}</span></div>
+        <div class="node-pgs">${chips.map(pg=>`<span class="node-pg">${pad(pg+1)}</span>`).join("")}</div>
+        <div class="cap-label text-small"><span>${online?`${fmt(cur)}${showProj?` → ${fmt(tgt)}`:""} TB`:"OFFLINE"}</span><span>max ${fmt(nodeCap)}</span></div>
+        <div class="cap"><span class="cap-safe"></span><span class="cap-proj${projOver?" is-over":""}" style="left:${curW}%;width:${projW}%"></span><span class="cap-cur${curOver?" is-over":""}" style="width:${curW}%"></span></div>
+        <div class="node-note text-small">${note}</div>
+      </section>`}).join("");
+
+    /* ---- PG grid + bảng ---- */
+    $("#cpf-pg-grid").innerHTML=pgStates.map(p=>{
+      const cls=!p.io?" is-blocked":!p.clean?" is-degraded":"";
+      const sel=p.pg===selectedPg?" is-selected":"";
+      const label=`PG ${p.pg+1}: ${p.count}/${size} replica còn sống trên ${p.alive.map(n=>`Node ${n}`).join(", ")||"không còn node"}`;
+      return `<button class="pg${cls}${sel}" type="button" data-pg="${p.pg}" aria-label="${label}">PG${pad(p.pg+1)}</button>`}).join("");
+    $("#cpf-clean-count").textContent=clean;$("#cpf-degraded-count").textContent=degraded;$("#cpf-blocked-count").textContent=blocked;$("#cpf-lost-count").textContent=lost;
+    const sel=pgStates[selectedPg]||pgStates[0];
+    $("#cpf-selected-pg").textContent=`PG${pad(sel.pg+1)} · ${sel.count}/${size} replica sống`;
+    $("#cpf-selected-detail").textContent=sel.alive.length?sel.alive.map(n=>`Node ${n}`).join(" · "):"Không còn replica";
+    document.querySelectorAll("[data-pg]").forEach(b=>b.addEventListener("click",()=>{selectedPg=Number(b.dataset.pg);render()}));
+
+    /* ---- trạng thái nút kịch bản ---- */
+    document.querySelectorAll("[data-scenario]").forEach(b=>{
+      const active=b.dataset.scenario===scenario;
+      b.classList.toggle("is-selected",active);
+      b.setAttribute("aria-pressed",active?"true":"false");
+      const maxNode=Math.max(0,...(SCENARIOS[b.dataset.scenario].prior),...(SCENARIOS[b.dataset.scenario].lose));
+      b.disabled=maxNode>nodes;
+    });
+  }
+
+  [nodesEl,disksEl,diskTbEl,sizeEl,minEl,dataEl].forEach(el=>el.addEventListener("input",render));
+  document.querySelectorAll("[data-scenario]").forEach(b=>b.addEventListener("click",()=>{scenario=b.dataset.scenario;render()}));
+  render();
+})();
+</script>
+</body>
+</html>
